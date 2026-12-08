@@ -10,22 +10,30 @@ Wynik to macierz ✅/❌: przypadek × wariant, plus Scalar z wszystkimi dokumen
 |---|---|
 | `swashbuckle-legacy` | Swashbuckle 10, `AddSwaggerGen()` bez opcji, kontrakty z `<Nullable>disable</Nullable>`. Stan obecny większości serwisów. |
 | `swashbuckle-default` | To samo, ale z włączonym nullable. |
-| `swashbuckle-tuned` | `SupportNonNullableReferenceTypes` + `NonNullableReferenceTypesAsRequired` + filtr dla value typów + polimorfizm z `[JsonPolymorphic]`. |
+| `swashbuckle-tuned` | Reguła „każde nie-nullable pole = required”: `SupportNonNullableReferenceTypes` + `NonNullableReferenceTypesAsRequired` + filtr dla value typów + `UseAllOfToExtendReferenceSchemas` + polimorfizm z `[JsonPolymorphic]`. |
+| `swashbuckle-explicit` | Reguła „required tylko z C# `required`”: `SupportNonNullableReferenceTypes` + `UseAllOfToExtendReferenceSchemas` + polimorfizm. |
 | `msopenapi-default` | `Microsoft.AspNetCore.OpenApi` 10, samo `AddOpenApi()` (OpenAPI 3.1). |
-| `msopenapi-tuned` | `NumberHandling.Strict` + `RespectNullableAnnotations` + schema transformer: wszystko nie-nullable jest required. |
+| `msopenapi-tuned` | Reguła „każde nie-nullable pole = required”: `NumberHandling.Strict` + `RespectNullableAnnotations` + transformer (nie-nullable i discriminator = required). |
+| `msopenapi-explicit` | Reguła „required tylko z C# `required`”: `NumberHandling.Strict` + `RespectNullableAnnotations` + transformer tylko dla discriminatora. |
 
 Wspólne dla wszystkich: `JsonStringEnumConverter`, żeby przypadki z enumami mierzyły generator, a nie konwencję enumów.
 
-## Przypadki
+## Przypadki (240)
 
-- **Response, wszystkie pola `required`** (`MatrixRequired`): rekomendowana konwencja dla odpowiedzi.
-- **Response, zwykła klasa bez `required`** (`MatrixPlain`), osobno dla minimal API i kontrolera: tak wygląda większość istniejących DTO.
-- **Request body** (`CreateOrderRequest`): cztery kombinacje: wymagane/opcjonalne × nullable/nie-nullable.
-- **Query params** przez `[AsParameters]`.
-- **Polimorfizm**: `Shape` → `Circle | Square` z discriminatorem `kind`. Sprawdzane jest zawężanie typu, nie sam kształt.
-- **Inne**: generyk `PagedResponse<T>`, `201 Created`, `ActionResult<T?>`.
+Każdy endpoint istnieje dwa razy: jako minimal API (`/minimal/...`) i jako kontroler (`/controller/...`), z identycznymi DTO.
 
-Oczekiwane typy są w [`ts/cases.mjs`](ts/cases.mjs). Żeby dodać przypadek: dodaj property/endpoint w `src/Benchmark.Contracts` i wpis w `cases.mjs`.
+- **Macierz typów w response**, w dwóch stylach DTO: `MatrixRequired` (wszystko `required`) i `MatrixPlain` (zwykła klasa). Typy: string, int, long, decimal, float, bool, Guid, DateTimeOffset, DateOnly, TimeOnly, TimeSpan, byte[], Uri, enum (też z `[JsonStringEnumMemberName]`), listy, nullable lista, słownik, zagnieżdżony obiekt, positional record, `JsonElement`, polimorfizm. Każdy w wersji nullable i nie-nullable.
+- **Orders CRUD:**
+  - `GET /orders`: paginacja, sortowanie, filtry (enum, data, tablica), `PagedResponse<T>`.
+  - `GET /orders/{id}`: path param, wymagany nagłówek, 404 z `ProblemDetails`.
+  - `POST /orders`: required/opcjonalne × nullable, pola z wartością domyślną (też `[DefaultValue]`), polimorficzne pole i lista, 201, 400 z `errors`.
+  - `PUT /orders/{id}`: pełna zamiana.
+  - `PATCH /orders/{id}`: wszystko opcjonalne i nullable.
+  - `DELETE /orders/{id}`: 204 bez body.
+  - `POST /orders/{id}/payments`: **cały body jest polimorficzny** (karta / BLIK / przelew), z polem z klasy bazowej i opcjonalnymi polami w podtypach. Ta sama unia wraca w response.
+- **Inne:** dziedziczenie bez polimorfizmu (`OrderResponse : AuditedResponse`), body odpowiedzi, które może być `null`.
+
+Oczekiwane typy są w [`ts/cases.mjs`](ts/cases.mjs). Żeby dodać przypadek: dodaj property albo endpoint w `src/Benchmark.Contracts` i wpis w `cases.mjs`.
 
 ## Uruchomienie lokalnie
 
@@ -49,23 +57,32 @@ Workflow `benchmark` odpala się przy zmianach w `src/`, `ts/`, `scripts/` albo 
 
 Cache NuGet i npm jest włączony od początku, joby nie odpalają się przy zmianach samego README.
 
-## Wnioski z pierwszego runu (8.12.2026)
+## Wnioski (8.12.2026, 240 przypadków)
 
 | Wariant | Wynik |
 |---|---|
-| Swashbuckle · nullable off | 17/72 |
-| Swashbuckle · default | 18/72 |
-| Swashbuckle · tuned | **60/72** |
-| MS OpenApi · default | 18/72 |
-| MS OpenApi · tuned | **60/72** |
+| Swashbuckle · nullable off | 102/240 |
+| Swashbuckle · default | 103/240 |
+| Swashbuckle · tuned | **201/240** |
+| Swashbuckle · explicit | 171/240 |
+| MS OpenApi · default | 105/240 |
+| MS OpenApi · tuned | **201/240** |
+| MS OpenApi · explicit | 173/240 |
 
-- Bez konfiguracji oba generatory dają mniej więcej to samo, czyli źle. W Swashbuckle prawie wszystko jest opcjonalne albo `| null`, polimorfizm nie zawęża. W MS OpenApi wszystkie liczby wychodzą jako `string | number`.
-- Po dostrojeniu oba dochodzą do 60/72 i **pozostałe błędy są identyczne**, więc wybór generatora nie decyduje o jakości typów. Decyduje konfiguracja i konwencja DTO.
-- Pozostałe ❌:
-  - **Pola nullable w klasie bez `required`** wychodzą jako `x?: T | null`. Dla requestu to poprawne, dla response nie, a generator nie wie, w którą stronę idzie DTO. Rozwiązanie: w DTO odpowiedzi wszystko `required` (`MatrixRequired` przechodzi w 100%).
-  - **`List<string?>`**: elementy kolekcji tracą nullowalność. Ograniczenie NRT/STJ dla generyków.
-  - **`ActionResult<T?>`**: nullowalność całego body ginie w obu generatorach.
-- Ustawienia, bez których tuned by nie przeszedł: Swashbuckle potrzebuje `UseAllOfToExtendReferenceSchemas()`, bo bez niego `NestedDto?` i `Status?` tracą `null`. MS OpenApi potrzebuje transformera, który oznacza discriminator jako required, bo bez tego polimorfizm nie zawęża.
+**Bez konfiguracji oba generatory są złe.** Swashbuckle: stringi i obiekty wychodzą jako `| null`, enum nullable gubi `null`, polimorfizm nie zawęża (ani w response, ani w request). MS OpenApi: każda liczba to `string | number`, discriminator jest opcjonalny, więc polimorfizm też nie zawęża.
+
+**„Tuned” kontra „explicit”: wynik zależy od tego, jak wyglądają wasze DTO.**
+- *Tuned* wygrywa tylko na `MatrixPlain`, czyli na starych klasach bez `required`, bo sam dopisuje required. Za to **psuje requesty z defaultami**: `int Copies = 1`, `bool Express`, `string Currency = "PLN"`, lista `= []`. Wszystkie wychodzą jako wymagane, a front musiałby je wysyłać.
+- *Explicit* poza `MatrixPlain` ma prawie wszystko na zielono (MS: 15 błędów, z czego większość to błędy wspólne poniżej). Defaulty w requestach są poprawnie opcjonalne, PUT/PATCH/POST i polimorficzne body też.
+- **Rekomendacja: explicit.** `required` w C# jest źródłem prawdy. W response wszystko `required`, w requeście `required` tylko na tym, co front musi wysłać.
+
+**Błędy wspólne dla wszystkich wariantów (do obejścia konwencją, nie konfiguracją):**
+- **Kontroler + query object jako record:** `[FromQuery(Name = "page")]` na parametrze konstruktora jest ignorowany przez ApiExplorer, więc front dostaje `Page`, `PageSize`… (PascalCase). Minimal API respektuje te nazwy.
+- **Kontroler + `[FromHeader] string tenantId`:** nagłówek wychodzi jako opcjonalny, mimo nie-nullable typu. W minimal API jest wymagany.
+- **`[DefaultValue]`** sprawia, że `openapi-typescript` (domyślne `--default-non-nullable`) robi z pola wymagane. W requestach lepiej go nie używać, sam inicjalizator wystarczy.
+- **`List<string?>`**: elementy tracą `null` (ograniczenie NRT dla generyków).
+- **Body odpowiedzi `null`** (`ActionResult<T?>`, `Ok<T?>`): nullowalność całego body ginie.
+- **Swashbuckle explicit + positional record** (`record Money(decimal Amount, string Currency)`): parametry konstruktora nie są required. MS OpenApi robi to dobrze.
 
 ## Uwagi
 
