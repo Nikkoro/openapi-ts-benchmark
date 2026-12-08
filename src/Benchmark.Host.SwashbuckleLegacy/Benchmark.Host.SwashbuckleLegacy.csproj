@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- Same host code as Benchmark.Host.Swashbuckle, but against the nullable-disabled contracts. -->
+  <PropertyGroup>
+    <RootNamespace>Benchmark.Host.Swashbuckle</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Swashbuckle.AspNetCore" />
+    <PackageReference Include="Swashbuckle.AspNetCore.Annotations" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Benchmark.Contracts.Legacy\Benchmark.Contracts.Legacy.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Benchmark.Host.Swashbuckle\Program.cs" Link="Program.cs" />
+    <Compile Include="..\Benchmark.Host.Swashbuckle\NonNullableValueTypesRequiredFilter.cs" Link="NonNullableValueTypesRequiredFilter.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The DTOs, endpoints and shared setup used by every host.
+    Compiled twice: here with nullable reference types enabled, and in
+    Benchmark.Contracts.Legacy with them disabled (how most services look today).
+  -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+</Project>
