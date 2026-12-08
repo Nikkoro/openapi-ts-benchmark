@@ -1,6 +1,9 @@
 // What "correct" TypeScript looks like for every case in the benchmark.
 // Each case compares a subject type (taken from the generated `paths`) with the expected type,
 // using strict type equality, so `?`, `| null` and `| string` all count.
+//
+// Every endpoint exists twice, as minimal API (/minimal/...) and as a controller (/controller/...),
+// and every case below is generated for both.
 
 /** Variants in display order. Spec files not listed here are still benchmarked, at the end. */
 export const variants = [
@@ -17,7 +20,12 @@ export const variants = [
   {
     id: "swashbuckle-tuned",
     label: "Swashbuckle · tuned",
-    description: "SupportNonNullableReferenceTypes + NonNullableReferenceTypesAsRequired + filtr dla value typów + polimorfizm z adnotacji.",
+    description: "Reguła: każde nie-nullable pole = required. SupportNonNullableReferenceTypes + NonNullableReferenceTypesAsRequired + filtr dla value typów + UseAllOfToExtendReferenceSchemas + polimorfizm z adnotacji.",
+  },
+  {
+    id: "swashbuckle-explicit",
+    label: "Swashbuckle · explicit",
+    description: "Reguła: required tylko z C# `required`. SupportNonNullableReferenceTypes + UseAllOfToExtendReferenceSchemas + polimorfizm z adnotacji.",
   },
   {
     id: "msopenapi-default",
@@ -27,30 +35,56 @@ export const variants = [
   {
     id: "msopenapi-tuned",
     label: "MS OpenApi · tuned",
-    description: "NumberHandling.Strict + RespectNullableAnnotations + transformer: wszystko nie-nullable jest required.",
+    description: "Reguła: każde nie-nullable pole = required. NumberHandling.Strict + RespectNullableAnnotations + transformer (nie-nullable i discriminator = required).",
+  },
+  {
+    id: "msopenapi-explicit",
+    label: "MS OpenApi · explicit",
+    description: "Reguła: required tylko z C# `required`. NumberHandling.Strict + RespectNullableAnnotations + transformer tylko dla discriminatora.",
   },
 ];
 
-/** Type aliases available to every case. `paths` comes from the generated schema. */
-export const prelude = `
-type Json<R> = R extends { content: infer C }
-  ? C extends { "application/json": infer B } ? B : C[keyof C]
-  : never;
+const surfaces = [
+  { key: "minimal", prefix: "M", label: "minimal API" },
+  { key: "controller", prefix: "C", label: "kontroler" },
+];
 
-type MatrixRequired = Json<paths["/minimal/matrix/required"]["get"]["responses"][200]>;
-type MatrixPlain = Json<paths["/minimal/matrix/plain"]["get"]["responses"][200]>;
-type MatrixPlainController = Json<paths["/controller/matrix/plain"]["get"]["responses"][200]>;
-type OrderRequest = NonNullable<paths["/minimal/orders"]["post"]["requestBody"]>["content"]["application/json"];
-type OrderCreated = Json<paths["/minimal/orders"]["post"]["responses"][201]>;
-type SearchParams = NonNullable<paths["/minimal/search"]["get"]["parameters"]["query"]>;
-type SearchResult = Json<paths["/minimal/search"]["get"]["responses"][200]>;
-type MaybeResult = Json<paths["/controller/maybe"]["get"]["responses"][200]>;
+const helpers = `
+type JsonOf<C> = C extends { "application/json": infer B } ? B : C extends object ? C[keyof C] : never;
+type Res<O, S extends number> = O extends { responses: infer R }
+  ? S extends keyof R ? (R[S] extends { content: infer C } ? JsonOf<C> : never) : never
+  : never;
+type Body<O> = O extends { requestBody?: infer B } ? (NonNullable<B> extends { content: infer C } ? JsonOf<C> : never) : never;
+type Query<O> = O extends { parameters: { query?: infer Q } } ? NonNullable<Q> : never;
+type PathParams<O> = O extends { parameters: { path?: infer Q } } ? NonNullable<Q> : never;
+type Headers<O> = O extends { parameters: { header?: infer Q } } ? NonNullable<Q> : never;
+type HasStatus<O, S extends number> = O extends { responses: infer R } ? (S extends keyof R ? true : false) : false;
+type IsOptional<T, K extends keyof T> = {} extends Pick<T, K> ? true : false;
+type AcceptsNull<T> = null extends T ? true : false;
 `;
 
+function surfacePrelude({ key: s, prefix: p }) {
+  return `
+type ${p}MatrixRequired = Res<paths["/${s}/matrix/required"]["get"], 200>;
+type ${p}MatrixPlain = Res<paths["/${s}/matrix/plain"]["get"], 200>;
+type ${p}Maybe = Res<paths["/${s}/matrix/maybe"]["get"], 200>;
+type ${p}List = paths["/${s}/orders"]["get"];
+type ${p}Create = paths["/${s}/orders"]["post"];
+type ${p}Get = paths["/${s}/orders/{id}"]["get"];
+type ${p}Put = paths["/${s}/orders/{id}"]["put"];
+type ${p}Patch = paths["/${s}/orders/{id}"]["patch"];
+type ${p}Delete = paths["/${s}/orders/{id}"]["delete"];
+type ${p}Pay = paths["/${s}/orders/{id}/payments"]["post"];`;
+}
+
+/** Type aliases available to every case. `paths` comes from the generated schema. */
+export const prelude = helpers + surfaces.map(surfacePrelude).join("\n");
+
 const status = `"Active" | "Suspended"`;
+const level = `"Low" | "Normal" | "very-high"`;
 const nested = `{ value: string }`;
 
-/** Fields shared by MatrixRequired / MatrixPlain: [key, expected type, note]. */
+/** Response type matrix: [key, expected type, note]. */
 const matrixFields = [
   ["text", "string"],
   ["nullableText", "string | null"],
@@ -58,120 +92,185 @@ const matrixFields = [
   ["nullableCount", "number | null"],
   ["bigCount", "number"],
   ["amount", "number"],
+  ["ratio", "number"],
   ["flag", "boolean"],
   ["id", "string"],
   ["createdAt", "string"],
-  ["day", "string"],
+  ["day", "string", "DateOnly"],
+  ["time", "string", "TimeOnly"],
+  ["duration", "string", "TimeSpan (STJ zapisuje jako \"01:30:00\")"],
+  ["blob", "string", "byte[] (base64)"],
+  ["link", "string", "Uri"],
   ["status", status],
   ["nullableStatus", `${status} | null`],
+  ["level", level, "Enum z [JsonStringEnumMemberName(\"very-high\")]"],
   ["tags", "string[]"],
-  ["nullableTags", "(string | null)[]", "STJ nie rozróżnia List<string> i List<string?> w runtime, więc generator też zwykle nie."],
+  ["nullableTags", "(string | null)[]", "List<string?>: STJ nie rozróżnia nullowalności elementów generyka."],
+  ["optionalItems", `${nested}[] | null`, "Nullable lista: IReadOnlyList<NestedDto>?"],
   ["scores", "{ [key: string]: number }"],
   ["nested", nested],
   ["nullableNested", `${nested} | null`],
+  ["price", "{ amount: number; currency: string }", "Positional record Money(decimal Amount, string Currency)"],
+  ["payload", "unknown", "JsonElement: dowolny JSON"],
 ];
 
-function matrixCases(group, subject) {
-  const cases = matrixFields.map(([key, expected, note]) => ({
-    id: `${subject}.${key}`,
+const cases = [];
+const add = (testCase) => cases.push(testCase);
+
+function matrixCases(surface, dto, groupLabel) {
+  const group = `${groupLabel} · ${surface.label}`;
+  const subject = `${surface.prefix}${dto}`;
+
+  for (const [key, expected, note] of matrixFields) {
+    add({
+      id: `${dto}@${surface.key}.${key}`,
+      group,
+      title: key,
+      subject: `Pick<${subject}, "${key}">`,
+      expected: `{ ${key}: ${expected} }`,
+      note,
+    });
+  }
+
+  add({
+    id: `${dto}@${surface.key}.shape.kind`,
     group,
-    title: key,
-    subject: `Pick<${subject}, "${key}">`,
-    expected: `{ ${key}: ${expected} }`,
-    note,
-  }));
-
-  cases.push(
-    {
-      id: `${subject}.shape.kind`,
-      group,
-      title: "shape: discriminator",
-      subject: `${subject}["shape"]["kind"]`,
-      expected: `"circle" | "square"`,
-      note: "Literalny discriminator — bez niego nie ma zawężania typu w switch.",
-    },
-    {
-      id: `${subject}.shape.narrowing`,
-      group,
-      title: "shape: zawężanie do Circle",
-      subject: `Extract<${subject}["shape"], { kind: "circle" }>["radius"]`,
-      expected: "number",
-    },
-    {
-      id: `${subject}.shapes.narrowing`,
-      group,
-      title: "shapes[]: zawężanie do Square",
-      subject: `Extract<${subject}["shapes"][number], { kind: "square" }>["side"]`,
-      expected: "number",
-    },
-  );
-
-  return cases;
+    title: "shape: discriminator",
+    subject: `NonNullable<${subject}["shape"]>["kind"]`,
+    expected: `"circle" | "square"`,
+    note: "Literalny discriminator, bez niego nie ma zawężania typu w switch.",
+  });
+  add({
+    id: `${dto}@${surface.key}.shape.narrowing`,
+    group,
+    title: "shape: zawężanie do Circle",
+    subject: `Extract<NonNullable<${subject}["shape"]>, { kind: "circle" }>["radius"]`,
+    expected: "number",
+  });
+  add({
+    id: `${dto}@${surface.key}.shapes.narrowing`,
+    group,
+    title: "shapes[]: zawężanie do Square",
+    subject: `Extract<NonNullable<${subject}["shapes"]>[number], { kind: "square" }>["side"]`,
+    expected: "number",
+  });
 }
 
-export const cases = [
-  ...matrixCases("Response: wszystkie pola `required` (minimal API)", "MatrixRequired"),
-  ...matrixCases("Response: zwykła klasa bez `required` (minimal API)", "MatrixPlain"),
-  ...matrixCases("Response: zwykła klasa bez `required` (kontroler)", "MatrixPlainController"),
+function orderCases(surface) {
+  const p = surface.prefix;
+  const s = surface.key;
+  const g = (name) => `Orders · ${surface.label}: ${name}`;
+  const c = (id, group, title, subject, expected, note) =>
+    add({ id: `orders@${s}.${id}`, group: g(group), title, subject, expected, note });
 
-  ...[
-    ["customerEmail", "{ customerEmail: string }", "required string — trzeba wysłać, nie null"],
-    ["note", "{ note: string | null }", "required string? — trzeba wysłać, może być null"],
-    ["coupon", "{ coupon?: string | null }", "string? bez required — można pominąć"],
-    ["quantity", "{ quantity: number }"],
-    ["priority", "{ priority?: number | null }", "int? bez required — można pominąć"],
-    ["status", `{ status: ${status} }`],
-  ].map(([key, expected, note]) => ({
-    id: `OrderRequest.${key}`,
-    group: "Request body",
-    title: key,
-    subject: `Pick<OrderRequest, "${key}">`,
-    expected,
-    note,
-  })),
-  {
-    id: "OrderRequest.packaging.narrowing",
-    group: "Request body",
-    title: "packaging: zawężanie do Circle",
-    subject: `Extract<OrderRequest["packaging"], { kind: "circle" }>["radius"]`,
-    expected: "number",
-  },
+  // POST body: required/optional × nullable
+  const post = "POST /orders: body";
+  c("post.customerEmail", post, "customerEmail (required string)", `Pick<Body<${p}Create>, "customerEmail">`, "{ customerEmail: string }");
+  c("post.note", post, "note (required string?)", `Pick<Body<${p}Create>, "note">`, "{ note: string | null }", "Trzeba wysłać, może być null.");
+  c("post.coupon", post, "coupon (string? bez required)", `Pick<Body<${p}Create>, "coupon">`, "{ coupon?: string | null }");
+  c("post.quantity", post, "quantity (required int)", `Pick<Body<${p}Create>, "quantity">`, "{ quantity: number }");
+  c("post.priority", post, "priority (int? bez required)", `Pick<Body<${p}Create>, "priority">`, "{ priority?: number | null }");
+  c("post.status", post, "status (required enum)", `Pick<Body<${p}Create>, "status">`, `{ status: ${status} }`);
+  c("post.packaging.kind", post, "packaging: discriminator", `Body<${p}Create>["packaging"]["kind"]`, `"circle" | "square"`);
+  c("post.packaging.narrowing", post, "packaging: zawężanie do Circle", `Extract<Body<${p}Create>["packaging"], { kind: "circle" }>["radius"]`, "number");
+  c("post.inserts.optional", post, "inserts: lista z defaultem = opcjonalna", `IsOptional<Body<${p}Create>, "inserts">`, "true");
+  c("post.inserts.narrowing", post, "inserts[]: zawężanie do Square", `Extract<NonNullable<Body<${p}Create>["inserts"]>[number], { kind: "square" }>["side"]`, "number");
 
-  {
-    id: "SearchParams.term",
-    group: "Query params ([AsParameters])",
-    title: "term (wymagany)",
-    subject: `Pick<SearchParams, "term">`,
-    expected: "{ term: string }",
-  },
-  {
-    id: "SearchParams.page",
-    group: "Query params ([AsParameters])",
-    title: "page (ma default = opcjonalny)",
-    subject: `Pick<SearchParams, "page">`,
-    expected: "{ page?: number }",
-  },
+  // POST body: members with default values
+  const defaults = "POST /orders: pola z wartością domyślną";
+  const defaultNote = "Ma default w C#, więc front może pominąć.";
+  c("post.express", defaults, "bool Express (default false)", `Pick<Body<${p}Create>, "express">`, "{ express?: boolean }", defaultNote);
+  c("post.copies", defaults, "int Copies = 1", `Pick<Body<${p}Create>, "copies">`, "{ copies?: number }", defaultNote);
+  c("post.currency", defaults, "string Currency = \"PLN\"", `Pick<Body<${p}Create>, "currency">`, "{ currency?: string }", defaultNote);
+  c("post.shipping", defaults, "[DefaultValue] string Shipping", `Pick<Body<${p}Create>, "shipping">`, "{ shipping?: string }", "Default też w schemacie: openapi-typescript (--default-non-nullable) może zrobić z tego pole wymagane.");
+  c("post.channel", defaults, "string? Channel = \"web\"", `Pick<Body<${p}Create>, "channel">`, "{ channel?: string | null }", defaultNote);
+  c("post.tags", defaults, "IReadOnlyList<string> Tags = []", `Pick<Body<${p}Create>, "tags">`, "{ tags?: string[] }", defaultNote);
+  c("post.level", defaults, "PriorityLevel Level = Normal", `Pick<Body<${p}Create>, "level">`, `{ level?: ${level} }`, defaultNote);
 
-  {
-    id: "SearchResult.items",
-    group: "Inne",
-    title: "PagedResponse<T>.items (generyk)",
-    subject: `Pick<SearchResult, "items">`,
-    expected: `{ items: ${nested}[] }`,
-  },
-  {
-    id: "OrderCreated.note",
-    group: "Inne",
-    title: "201 Created: note",
-    subject: `Pick<OrderCreated, "note">`,
-    expected: "{ note: string | null }",
-  },
-  {
-    id: "MaybeResult",
-    group: "Inne",
-    title: "ActionResult<NestedDto?> (body może być null)",
-    subject: "MaybeResult",
+  // POST responses
+  const postRes = "POST /orders: odpowiedzi";
+  c("post.201.id", postRes, "201: id", `Pick<Res<${p}Create, 201>, "id">`, "{ id: string }");
+  c("post.201.createdAt", postRes, "201: createdAt (z klasy bazowej)", `Pick<Res<${p}Create, 201>, "createdAt">`, "{ createdAt: string }", "Dziedziczenie bez polimorfizmu: record OrderResponse : AuditedResponse.");
+  c("post.201.updatedAt", postRes, "201: updatedAt (z klasy bazowej, nullable)", `Pick<Res<${p}Create, 201>, "updatedAt">`, "{ updatedAt: string | null }");
+  c("post.400.errors", postRes, "400: errors", `NonNullable<Res<${p}Create, 400>["errors"]>`, "{ [key: string]: string[] }");
+
+  // PUT
+  const put = "PUT /orders/{id}";
+  c("put.path", put, "path: id", `PathParams<${p}Put>`, "{ id: string }");
+  c("put.customerEmail", put, "body: customerEmail", `Pick<Body<${p}Put>, "customerEmail">`, "{ customerEmail: string }");
+  c("put.note", put, "body: note (required string?)", `Pick<Body<${p}Put>, "note">`, "{ note: string | null }");
+  c("put.quantity", put, "body: quantity", `Pick<Body<${p}Put>, "quantity">`, "{ quantity: number }");
+  c("put.packaging.narrowing", put, "body: packaging zawężanie", `Extract<Body<${p}Put>["packaging"], { kind: "square" }>["side"]`, "number");
+  c("put.200.note", put, "200: note", `Pick<Res<${p}Put, 200>, "note">`, "{ note: string | null }");
+  c("put.404", put, "404 udokumentowane", `HasStatus<${p}Put, 404>`, "true");
+
+  // PATCH
+  const patch = "PATCH /orders/{id}";
+  c("patch.note", patch, "body: note", `Pick<Body<${p}Patch>, "note">`, "{ note?: string | null }");
+  c("patch.quantity", patch, "body: quantity", `Pick<Body<${p}Patch>, "quantity">`, "{ quantity?: number | null }");
+  c("patch.status", patch, "body: status", `Pick<Body<${p}Patch>, "status">`, `{ status?: ${status} | null }`);
+  c("patch.packaging.optional", patch, "body: packaging opcjonalne", `IsOptional<Body<${p}Patch>, "packaging">`, "true");
+  c("patch.packaging.null", patch, "body: packaging przyjmuje null", `AcceptsNull<Body<${p}Patch>["packaging"]>`, "true");
+  c("patch.packaging.narrowing", patch, "body: packaging zawężanie", `Extract<NonNullable<Body<${p}Patch>["packaging"]>, { kind: "circle" }>["radius"]`, "number");
+  c("patch.200.quantity", patch, "200: quantity", `Pick<Res<${p}Patch, 200>, "quantity">`, "{ quantity: number }");
+
+  // GET list: pagination, sorting, filters
+  const list = "GET /orders: paginacja, sortowanie, filtry";
+  c("list.names", list, "nazwy parametrów", `keyof Query<${p}List>`, `"page" | "pageSize" | "sort" | "search" | "status" | "createdFrom" | "tags"`, "[FromQuery(Name = ...)] na parametrach konstruktora recordu.");
+  c("list.page", list, "page = 1", `Pick<Query<${p}List>, "page">`, "{ page?: number }");
+  c("list.pageSize", list, "pageSize = 20", `Pick<Query<${p}List>, "pageSize">`, "{ pageSize?: number }");
+  c("list.sort", list, "sort = \"createdAt\"", `Pick<Query<${p}List>, "sort">`, "{ sort?: string }");
+  c("list.search", list, "search (string?)", `Pick<Query<${p}List>, "search">`, "{ search?: string }", "W query null nie istnieje, więc idealnie bez | null.");
+  c("list.status", list, "status (enum?)", `Pick<Query<${p}List>, "status">`, `{ status?: ${status} }`);
+  c("list.createdFrom", list, "createdFrom (DateTimeOffset?)", `Pick<Query<${p}List>, "createdFrom">`, "{ createdFrom?: string }");
+  c("list.tags", list, "tags (string[]?)", `Pick<Query<${p}List>, "tags">`, "{ tags?: string[] }");
+  c("list.items", list, "200: items[].id", `Pick<Res<${p}List, 200>["items"][number], "id">`, "{ id: string }");
+  c("list.page.res", list, "200: page", `Pick<Res<${p}List, 200>, "page">`, "{ page: number }");
+  c("list.totalCount", list, "200: totalCount", `Pick<Res<${p}List, 200>, "totalCount">`, "{ totalCount: number }");
+
+  // GET by id
+  const get = "GET /orders/{id}";
+  c("get.path", get, "path: id", `PathParams<${p}Get>`, "{ id: string }");
+  c("get.header", get, "header X-Tenant-Id (wymagany)", `Headers<${p}Get>`, `{ "X-Tenant-Id": string }`);
+  c("get.200.status", get, "200: status", `Pick<Res<${p}Get, 200>, "status">`, `{ status: ${status} }`);
+  c("get.404", get, "404 udokumentowane", `HasStatus<${p}Get, 404>`, "true");
+  c("get.404.title", get, "404: ProblemDetails.title", `Pick<Res<${p}Get, 404>, "title">`, "{ title?: string | null }");
+
+  // DELETE
+  const del = "DELETE /orders/{id}";
+  c("delete.204", del, "204 udokumentowane", `HasStatus<${p}Delete, 204>`, "true");
+  c("delete.204.body", del, "204 bez body", `Res<${p}Delete, 204>`, "never");
+  c("delete.404", del, "404 udokumentowane", `HasStatus<${p}Delete, 404>`, "true");
+
+  // Polymorphic root request body
+  const pay = "POST /orders/{id}/payments: polimorficzny body";
+  c("pay.method", pay, "discriminator method", `Body<${p}Pay>["method"]`, `"card" | "blik" | "transfer"`);
+  c("pay.blik", pay, "blik: code (required)", `Pick<Extract<Body<${p}Pay>, { method: "blik" }>, "code">`, "{ code: string }");
+  c("pay.card.cardholder", pay, "card: cardholder (opcjonalne)", `Pick<Extract<Body<${p}Pay>, { method: "card" }>, "cardholder">`, "{ cardholder?: string | null }");
+  c("pay.transfer.iban", pay, "transfer: iban (required)", `Pick<Extract<Body<${p}Pay>, { method: "transfer" }>, "iban">`, "{ iban: string }");
+  c("pay.transfer.amount", pay, "transfer: amount (z klasy bazowej)", `Pick<Extract<Body<${p}Pay>, { method: "transfer" }>, "amount">`, "{ amount: number }");
+  c("pay.201.method", pay, "201: payment.method", `Res<${p}Pay, 201>["payment"]["method"]`, `"card" | "blik" | "transfer"`);
+  c("pay.201.narrowing", pay, "201: zawężanie payment do card", `Extract<Res<${p}Pay, 201>["payment"], { method: "card" }>["cardToken"]`, "string");
+
+  // Nullable response body
+  add({
+    id: `maybe@${s}`,
+    group: g("inne"),
+    title: "body odpowiedzi może być null",
+    subject: `${p}Maybe`,
     expected: `${nested} | null`,
-    note: "Znany problem: generatory gubią nullowalność całego body odpowiedzi.",
-  },
-];
+    note: s === "minimal" ? "TypedResults.Ok<NestedDto?>(null)" : "ActionResult<NestedDto?>",
+  });
+}
+
+for (const surface of surfaces) {
+  matrixCases(surface, "MatrixRequired", "Response: wszystkie pola `required`");
+}
+for (const surface of surfaces) {
+  matrixCases(surface, "MatrixPlain", "Response: zwykła klasa bez `required`");
+}
+for (const surface of surfaces) {
+  orderCases(surface);
+}
+
+export { cases };
