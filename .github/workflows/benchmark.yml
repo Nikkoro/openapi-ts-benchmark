@@ -59,6 +59,14 @@ jobs:
       - name: Build and dump OpenAPI documents
         run: ./scripts/dump-specs.sh specs
 
+      - name: Debug parameter names (temporary)
+        run: |
+          for f in specs/*.json; do
+            echo "DEBUG $f"
+            jq -c '[.paths["/controller/orders"].get.parameters[]? | {name, in, required}]' "$f" | sed 's/^/DEBUG /'
+            jq -c '[.paths["/controller/orders/{id}"].get.parameters[]? | {name, in, required}]' "$f" | sed 's/^/DEBUG /'
+          done
+
       - name: Install generator
         working-directory: ts
         run: npm ci --no-audit --no-fund
