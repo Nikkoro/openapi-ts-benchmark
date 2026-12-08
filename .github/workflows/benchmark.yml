@@ -1,0 +1,100 @@
+name: benchmark
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "ts/**"
+      - "scripts/**"
+      - "Directory.*.props"
+      - "*.slnx"
+      - ".github/workflows/benchmark.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "ts/**"
+      - "scripts/**"
+      - "Directory.*.props"
+      - "*.slnx"
+      - ".github/workflows/benchmark.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ts/package-lock.json
+
+      - name: Build and dump OpenAPI documents
+        run: ./scripts/dump-specs.sh specs
+
+      - name: Install generator
+        working-directory: ts
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate types and check cases
+        working-directory: ts
+        run: npm run bench -- ../specs out
+
+      - name: Job summary
+        run: cat ts/out/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-report
+          path: ts/out/site
+          retention-days: 30
+
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main' && vars.ENABLE_PAGES == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ts/out/site
+
+  # GitHub Pages on a private repo needs a paid plan. Turn this on with the repo variable ENABLE_PAGES=true
+  # (Settings → Secrets and variables → Actions → Variables) after setting Pages source to "GitHub Actions".
+  deploy:
+    needs: benchmark
+    if: github.ref == 'refs/heads/main' && vars.ENABLE_PAGES == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

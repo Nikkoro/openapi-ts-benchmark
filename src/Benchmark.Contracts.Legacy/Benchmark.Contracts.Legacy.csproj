@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Same source files as Benchmark.Contracts, compiled with <Nullable>disable</Nullable>.
+    The `?` annotations on reference types are then ignored by the compiler (warning CS8632),
+    so the assembly carries no nullability metadata — exactly like a service that never enabled NRT.
+  -->
+  <PropertyGroup>
+    <Nullable>disable</Nullable>
+    <RootNamespace>Benchmark.Contracts</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);CS8632</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="..\Benchmark.Contracts\**\*.cs"
+             Exclude="..\Benchmark.Contracts\bin\**;..\Benchmark.Contracts\obj\**" />
+  </ItemGroup>
+</Project>

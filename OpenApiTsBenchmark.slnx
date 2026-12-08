@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Benchmark.Contracts/Benchmark.Contracts.csproj" />
+    <Project Path="src/Benchmark.Contracts.Legacy/Benchmark.Contracts.Legacy.csproj" />
+    <Project Path="src/Benchmark.Host.Swashbuckle/Benchmark.Host.Swashbuckle.csproj" />
+    <Project Path="src/Benchmark.Host.SwashbuckleLegacy/Benchmark.Host.SwashbuckleLegacy.csproj" />
+    <Project Path="src/Benchmark.Host.MsOpenApi/Benchmark.Host.MsOpenApi.csproj" />
+  </Folder>
+</Solution>
