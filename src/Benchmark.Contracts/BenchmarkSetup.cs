@@ -12,11 +12,21 @@ namespace Benchmark.Contracts;
 public static class BenchmarkSetup
 {
     /// <summary>
-    /// Which configuration a host runs with. Set through the <c>BENCHMARK_VARIANT</c> environment variable:
-    /// <c>default</c> = framework defaults, <c>tuned</c> = the recommended setup.
+    /// Which configuration a host runs with, from the <c>BENCHMARK_VARIANT</c> environment variable:
+    /// <list type="bullet">
+    /// <item><c>default</c>: framework defaults.</item>
+    /// <item><c>tuned</c>: recommended setup, every non-nullable member is marked required.</item>
+    /// <item><c>explicit</c>: recommended setup, only members with the C# <c>required</c> modifier are required.</item>
+    /// </list>
     /// </summary>
-    public static bool IsTuned =>
-        string.Equals(Environment.GetEnvironmentVariable("BENCHMARK_VARIANT"), "tuned", StringComparison.OrdinalIgnoreCase);
+    public static string Variant =>
+        (Environment.GetEnvironmentVariable("BENCHMARK_VARIANT") ?? "default").Trim().ToLowerInvariant();
+
+    /// <summary>Whether the JSON options and generator get the recommended setup (tuned or explicit).</summary>
+    public static bool IsConfigured => Variant is "tuned" or "explicit";
+
+    /// <summary>Whether non-nullable members are required even without the <c>required</c> modifier.</summary>
+    public static bool NonNullableIsRequired => Variant == "tuned";
 
     /// <summary>
     /// Registers controllers from this assembly and applies the same JSON options to minimal APIs and MVC.

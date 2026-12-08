@@ -2,20 +2,19 @@ using System.Reflection;
 using System.Text.Json.Serialization;
 using Benchmark.Contracts;
 
-var tuned = BenchmarkSetup.IsTuned;
+var configured = BenchmarkSetup.IsConfigured;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddBenchmarkApi(tuned);
+builder.Services.AddBenchmarkApi(configured);
 builder.Services.AddOpenApi(options =>
 {
-    if (!tuned)
+    if (!configured)
     {
         // Default variant: AddOpenApi() as the .NET 10 template has it (OpenAPI 3.1).
         return;
     }
 
-    // Every property the serializer never writes as null is required (no `?` in TypeScript).
     // JsonPropertyInfo.IsGetNullable comes from the nullable annotations, and is false for non-nullable value types.
     options.AddSchemaTransformer((schema, context, _) =>
     {
@@ -24,11 +23,15 @@ builder.Services.AddOpenApi(options =>
             return Task.CompletedTask;
         }
 
-        foreach (var property in context.JsonTypeInfo.Properties)
+        if (BenchmarkSetup.NonNullableIsRequired)
         {
-            if (!property.IsGetNullable && properties.ContainsKey(property.Name))
+            // "tuned": every property the serializer never writes as null is required.
+            foreach (var property in context.JsonTypeInfo.Properties)
             {
-                (schema.Required ??= new HashSet<string>()).Add(property.Name);
+                if (!property.IsGetNullable && properties.ContainsKey(property.Name))
+                {
+                    (schema.Required ??= new HashSet<string>()).Add(property.Name);
+                }
             }
         }
 

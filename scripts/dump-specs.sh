@@ -22,6 +22,8 @@ dump() {
 
 dump Benchmark.Host.SwashbuckleLegacy default swashbuckle-legacy
 dump Benchmark.Host.Swashbuckle       default swashbuckle-default
-dump Benchmark.Host.Swashbuckle       tuned   swashbuckle-tuned
+dump Benchmark.Host.Swashbuckle       tuned    swashbuckle-tuned
+dump Benchmark.Host.Swashbuckle       explicit swashbuckle-explicit
 dump Benchmark.Host.MsOpenApi         default msopenapi-default
-dump Benchmark.Host.MsOpenApi         tuned   msopenapi-tuned
+dump Benchmark.Host.MsOpenApi         tuned    msopenapi-tuned
+dump Benchmark.Host.MsOpenApi         explicit msopenapi-explicit
