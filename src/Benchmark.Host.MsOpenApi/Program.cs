@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Text.Json.Serialization;
 using Benchmark.Contracts;
 
 var tuned = BenchmarkSetup.IsTuned;
@@ -30,6 +32,14 @@ builder.Services.AddOpenApi(options =>
             }
         }
 
+        // Derived types of a [JsonPolymorphic] hierarchy get the discriminator as an optional property,
+        // which makes it `kind?: "circle"` in TypeScript and breaks narrowing. The serializer always writes it.
+        var discriminator = FindDiscriminator(context.JsonTypeInfo.Type);
+        if (discriminator is not null && properties.ContainsKey(discriminator))
+        {
+            (schema.Required ??= new HashSet<string>()).Add(discriminator);
+        }
+
         return Task.CompletedTask;
     });
 });
@@ -46,3 +56,17 @@ if (await app.TryDumpOpenApiAsync(args, "/openapi/v1.json"))
 }
 
 app.Run();
+
+static string? FindDiscriminator(Type type)
+{
+    for (var current = type.BaseType; current is not null; current = current.BaseType)
+    {
+        var polymorphic = current.GetCustomAttribute<JsonPolymorphicAttribute>();
+        if (polymorphic is not null)
+        {
+            return polymorphic.TypeDiscriminatorPropertyName ?? "$type";
+        }
+    }
+
+    return null;
+}

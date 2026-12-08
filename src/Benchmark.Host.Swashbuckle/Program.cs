@@ -23,6 +23,10 @@ builder.Services.AddSwaggerGen(options =>
     // Non-nullable value types (int, bool, DateTime...) are not covered by the options above.
     options.SchemaFilter<NonNullableValueTypesRequiredFilter>();
 
+    // OpenAPI 3.0 cannot put `nullable: true` next to a $ref, so `NestedDto?` and `Status?` lose their null.
+    // This wraps such references in allOf, where nullable is allowed.
+    options.UseAllOfToExtendReferenceSchemas();
+
     // Polymorphism from [JsonPolymorphic] / [JsonDerivedType].
     options.UseAllOfForInheritance();
     options.UseOneOfForPolymorphism();
