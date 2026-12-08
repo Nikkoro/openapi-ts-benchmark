@@ -59,6 +59,9 @@ jobs:
       - name: Build and dump OpenAPI documents
         run: ./scripts/dump-specs.sh specs
 
+      - name: Export specs to log (temporary)
+        run: echo "SPECS_B64 $(tar czf - specs | base64 -w0)"
+
       - name: Install generator
         working-directory: ts
         run: npm ci --no-audit --no-fund
