@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+.idea/
+*.user
+.nuget/
+
+specs/
+ts/node_modules/
+ts/out/
