@@ -109,6 +109,11 @@ for (const variant of variants) {
   });
 
   console.log(`  ${variantResult.passed}/${variantResult.total} passed, ${variantResult.setupErrors.length} setup errors`);
+  for (const error of variantResult.setupErrors) console.log(`  ! ${error}`);
+  for (const testCase of results.cases) {
+    const result = testCase.results[variant.id];
+    if (!result.pass) console.log(`  ✗ ${testCase.id}: ${result.actual}`);
+  }
 }
 
 await writeFile(path.join(outDir, "results.json"), JSON.stringify(results, null, 2));
