@@ -49,6 +49,24 @@ Workflow `benchmark` odpala się przy zmianach w `src/`, `ts/`, `scripts/` albo 
 
 Cache NuGet i npm jest włączony od początku, joby nie odpalają się przy zmianach samego README.
 
+## Wnioski z pierwszego runu (8.12.2026)
+
+| Wariant | Wynik |
+|---|---|
+| Swashbuckle · nullable off | 17/72 |
+| Swashbuckle · default | 18/72 |
+| Swashbuckle · tuned | **60/72** |
+| MS OpenApi · default | 18/72 |
+| MS OpenApi · tuned | **60/72** |
+
+- Bez konfiguracji oba generatory dają mniej więcej to samo, czyli źle. W Swashbuckle prawie wszystko jest opcjonalne albo `| null`, polimorfizm nie zawęża. W MS OpenApi wszystkie liczby wychodzą jako `string | number`.
+- Po dostrojeniu oba dochodzą do 60/72 i **pozostałe błędy są identyczne**, więc wybór generatora nie decyduje o jakości typów. Decyduje konfiguracja i konwencja DTO.
+- Pozostałe ❌:
+  - **Pola nullable w klasie bez `required`** wychodzą jako `x?: T | null`. Dla requestu to poprawne, dla response nie, a generator nie wie, w którą stronę idzie DTO. Rozwiązanie: w DTO odpowiedzi wszystko `required` (`MatrixRequired` przechodzi w 100%).
+  - **`List<string?>`**: elementy kolekcji tracą nullowalność. Ograniczenie NRT/STJ dla generyków.
+  - **`ActionResult<T?>`**: nullowalność całego body ginie w obu generatorach.
+- Ustawienia, bez których tuned by nie przeszedł: Swashbuckle potrzebuje `UseAllOfToExtendReferenceSchemas()`, bo bez niego `NestedDto?` i `Status?` tracą `null`. MS OpenApi potrzebuje transformera, który oznacza discriminator jako required, bo bez tego polimorfizm nie zawęża.
+
 ## Uwagi
 
 - `Benchmark.Contracts.Legacy` kompiluje te same pliki co `Benchmark.Contracts`, tylko z wyłączonym nullable. Właściwości jawnie oznaczone `?` (np. `string?`) i tak dostają metadane nullowalności (sprawdzone przez `NullabilityInfoContext`). Prawdziwy kod sprzed NRT nie ma `?` wcale, więc w praktyce wynik `legacy` może być jeszcze gorszy.
