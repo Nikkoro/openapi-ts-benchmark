@@ -1,8 +1,22 @@
 # OpenAPI → TypeScript benchmark
 
-Ten sam zestaw DTO i endpointów wystawiony przez różne generatory OpenAPI w .NET 10. Każdy dokument przechodzi przez `openapi-typescript` (tego używa front), a kompilator TypeScript sprawdza dla każdego przypadku, czy wygenerowany typ jest **dokładnie** taki, jak powinien (łącznie z `?`, `| null` i `| string`).
+Ten sam zestaw DTO i endpointów wystawiony przez różne konfiguracje generowania OpenAPI w .NET 10. Każdy dokument przechodzi przez kilka generatorów typów TypeScript, a kompilator TypeScript sprawdza dla każdego przypadku, czy wygenerowany typ jest **dokładnie** taki, jak powinien (łącznie z `?`, `| null` i `| string`).
 
-Wynik to macierz ✅/❌: przypadek × wariant, plus Scalar z wszystkimi dokumentami w jednym UI.
+Wynik to tabela generator TS × wariant .NET, macierz ✅/❌ per generator i Scalar z wszystkimi dokumentami w jednym UI.
+
+## Generatory TS
+
+Sprawdzane są tylko wygenerowane typy (front generuje kontrakty, nie klienty).
+
+| Generator | Co jest sprawdzane |
+|---|---|
+| `openapi-typescript` 7.13 | `paths` / `components`. **Od 19.09.2026 w trybie utrzymania, bez aktualizacji** ([#2874](https://github.com/openapi-ts/openapi-typescript/issues/2874)). |
+| Hey API (`@hey-api/openapi-ts`) 0.99 | Tylko plugin `@hey-api/typescript`: `*Data`, `*Responses`, `*Errors`. |
+| Kubb 5 (`@kubb/plugin-ts`) | `operations: "export"`, enumy jako unie, `integerType: "number"` (domyślnie int64 to `bigint`). |
+| Orval 8 | Modele, `*Params`, typy odpowiedzi per status. Path params i nagłówki są tylko argumentami funkcji, więc te przypadki są n/d. |
+| ng-openapi-gen 1.1 | Modele i `*$Params` (płaskie: query, path, nagłówki i body w jednym). Typowana jest tylko odpowiedź sukcesu, więc 4xx/204 są n/d. |
+
+Każdy generator ma adapter w [`ts/generators/index.mjs`](ts/generators/index.mjs), który mapuje jego typy na wspólny kształt operacji, więc wszystkie przypadki są identyczne dla każdego generatora.
 
 ## Warianty
 
@@ -41,7 +55,8 @@ Wymaga .NET 10 SDK i Node 22.
 
 ```bash
 ./scripts/dump-specs.sh          # build + specs/*.json dla każdego wariantu
-cd ts && npm ci && npm run bench # typy + asercje + raport
+cd ts && npm ci && npm run bench # typy z każdego generatora + asercje + raport
+BENCH_GENERATORS=hey-api,kubb npm run bench   # tylko wybrane generatory
 open out/site/index.html         # raport (Scalar: out/site/scalar.html, przez dowolny serwer HTTP)
 ```
 
@@ -57,7 +72,25 @@ Workflow `benchmark` odpala się przy zmianach w `src/`, `ts/`, `scripts/` albo 
 
 Cache NuGet i npm jest włączony od początku, joby nie odpalają się przy zmianach samego README.
 
-## Wnioski (8.12.2026, 240 przypadków)
+## Wnioski: generatory TS (8.12.2026)
+
+| Generator | Swashbuckle · tuned | Swashbuckle · explicit | MS OpenApi · tuned | MS OpenApi · explicit | MS OpenApi · default |
+|---|:---:|:---:|:---:|:---:|:---:|
+| openapi-typescript | 201/240 | 171/240 | 201/240 | 173/240 | 105/240 |
+| **Hey API** | **201/240** | **173/240** | **201/240** | **175/240** | **125/240** |
+| Kubb | 175/240 | 147/240 | 201/240 | 175/240 | 125/240 |
+| Orval | 196/234 | 168/234 | 192/234 | 168/234 | 118/234 |
+| ng-openapi-gen | 147/226 | 121/226 | 147/226 | 123/226 | 91/226 |
+
+- **Hey API** jest najlepszy albo równy najlepszemu w każdym wariancie, więc to naturalny następca `openapi-typescript`. Ma dwie przewagi:
+  - polimorfizm zawęża nawet wtedy, gdy .NET nie oznaczy discriminatora jako required (bierze literał z `discriminator.mapping`),
+  - `[DefaultValue]` nie robi z pola requestu pola wymaganego.
+  Minus: wersja 0.x, więc między minorami mogą być breaking changes. Warto przypiąć wersję.
+- **Kubb** na MS OpenApi jest równy Hey API. Na Swashbuckle przegrywa polimorfizm: z `allOf` + `oneOf` robi bazowy typ `{ kind: ... }` zamiast unii, więc nic nie zawęża. Domyślnie typuje int64 jako `bigint`, co dla JSON jest błędem, trzeba ustawić `integerType: "number"`.
+- **Orval** jest blisko, ale `JsonElement` zamienia na pusty interfejs, a path params i nagłówki są tylko argumentami funkcji. Do samych typów sprawdza się słabiej.
+- **ng-openapi-gen** odpada: polimorfizmu nie obsługuje wcale (`Shape` to pusty interfejs), błędy 4xx nie są typowane.
+
+## Wnioski: konfiguracja .NET (8.12.2026, `openapi-typescript`)
 
 | Wariant | Wynik |
 |---|---|

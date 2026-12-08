@@ -59,11 +59,11 @@ jobs:
       - name: Build and dump OpenAPI documents
         run: ./scripts/dump-specs.sh specs
 
-      - name: Install generator
+      - name: Install generators
         working-directory: ts
         run: npm ci --no-audit --no-fund
 
-      - name: Generate types and check cases
+      - name: Generate types with every generator and check cases
         working-directory: ts
         run: npm run bench -- ../specs out
 

@@ -1,17 +1,18 @@
-// Generates TypeScript types from every spec with openapi-typescript, checks each case with the
-// TypeScript compiler and writes the report site (matrix + Scalar + raw specs and types).
+// Runs every TypeScript generator on every spec, checks each case with the TypeScript compiler
+// and writes the report site (matrix per generator + Scalar + raw specs and generated types).
 //
 // Usage: node scripts/run.mjs [specs-dir] [out-dir]
 //   specs-dir defaults to ../specs, out-dir to ./out
+//   BENCH_GENERATORS=hey-api,kubb limits the run to some generators.
 //
 // Exits with 1 only if the pipeline itself breaks; failing cases are results, not errors.
 
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import openapiTS, { astToString } from "openapi-typescript";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { cases, prelude, variants as knownVariants } from "../cases.mjs";
+import { buildPrelude, cases, operations, variants as knownVariants } from "../cases.mjs";
+import { describeGenerators, generators as allGenerators } from "../generators/index.mjs";
 import { renderHtml, renderMarkdown, renderScalar } from "./render.mjs";
 
 const tsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -20,9 +21,8 @@ const outDir = path.resolve(process.argv[3] ?? path.join(tsRoot, "out"));
 const workDir = path.join(outDir, "work");
 const siteDir = path.join(outDir, "site");
 
-const generatorVersion = JSON.parse(
-  await readFile(path.join(tsRoot, "node_modules", "openapi-typescript", "package.json"), "utf8"),
-).version;
+const only = process.env.BENCH_GENERATORS?.split(",").map((id) => id.trim()).filter(Boolean);
+const generators = only ? allGenerators.filter((generator) => only.includes(generator.id)) : allGenerators;
 
 const specFiles = (await readdir(specsDir)).filter((file) => file.endsWith(".json")).sort();
 if (specFiles.length === 0) {
@@ -36,83 +36,102 @@ await rm(outDir, { recursive: true, force: true });
 await mkdir(path.join(siteDir, "specs"), { recursive: true });
 await mkdir(path.join(siteDir, "types"), { recursive: true });
 
+const generatorInfo = (await describeGenerators()).filter((info) => generators.some((generator) => generator.id === info.id));
+
 const results = {
   generatedAt: new Date().toISOString(),
-  generator: `openapi-typescript ${generatorVersion}`,
   typescript: ts.version,
+  generators: generatorInfo,
   variants: [],
+  scores: {},
   cases: cases.map(({ id, group, title, expected, note }) => ({ id, group, title, expected, note, results: {} })),
 };
 
 for (const variant of variants) {
-  console.log(`\n▶ ${variant.id}`);
   const specPath = path.join(specsDir, `${variant.id}.json`);
   const spec = JSON.parse(await readFile(specPath, "utf8"));
   await cp(specPath, path.join(siteDir, "specs", `${variant.id}.json`));
+  results.variants.push({ ...variant, openapi: spec.openapi ?? spec.swagger ?? "?" });
+}
 
-  const variantResult = {
-    ...variant,
-    openapi: spec.openapi ?? spec.swagger ?? "?",
-    setupErrors: [],
-    passed: 0,
-    total: cases.length,
-  };
-  results.variants.push(variantResult);
+for (const generator of generators) {
+  results.scores[generator.id] = {};
 
-  let schemaSource;
-  try {
-    schemaSource = astToString(await openapiTS(pathToFileURL(specPath)));
-  } catch (error) {
-    variantResult.setupErrors.push(`openapi-typescript failed: ${error.message}`);
-    for (const testCase of results.cases) {
-      testCase.results[variant.id] = { pass: false, actual: "(brak typów)" };
-    }
-    console.log(`  generation failed: ${error.message}`);
-    continue;
-  }
+  for (const variant of results.variants) {
+    const key = `${generator.id}|${variant.id}`;
+    console.log(`\n▶ ${generator.id} × ${variant.id}`);
+    const specPath = path.join(specsDir, `${variant.id}.json`);
+    const spec = JSON.parse(await readFile(specPath, "utf8"));
+    const dir = path.join(workDir, generator.id, variant.id);
+    await mkdir(dir, { recursive: true });
 
-  const dir = path.join(workDir, variant.id);
-  await mkdir(dir, { recursive: true });
-  const schemaFile = path.join(dir, "schema.ts");
-  await writeFile(schemaFile, schemaSource);
-  await writeFile(path.join(siteDir, "types", `${variant.id}.ts`), schemaSource);
-  // GitHub Pages serves .ts as video/mp2t, so the browser-viewable copy is plain text.
-  await writeFile(path.join(siteDir, "types", `${variant.id}.ts.txt`), schemaSource);
+    const unsupported = (id) => generator.unsupported.some((pattern) => pattern.test(id));
+    const score = { passed: 0, total: cases.filter((testCase) => !unsupported(testCase.id)).length, setupErrors: [] };
+    results.scores[generator.id][variant.id] = score;
 
-  const { source, caseLines, preludeLines } = buildAssertions();
-  const assertionsFile = path.join(dir, "assertions.ts");
-  await writeFile(assertionsFile, source);
-
-  const { diagnostics, actualTypes } = check(assertionsFile, cases.length);
-
-  const failedLines = new Set();
-  for (const diagnostic of diagnostics) {
-    const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
-    if (!diagnostic.file) {
-      variantResult.setupErrors.push(message);
+    let generated;
+    try {
+      generated = await generator.generate(specPath, dir);
+    } catch (error) {
+      const message = (error.stderr || error.message || String(error)).toString().trim().split("\n").slice(-5).join("\n");
+      score.setupErrors.push(`Generowanie nie powiodło się: ${message}`);
+      for (const testCase of results.cases) {
+        testCase.results[key] = unsupported(testCase.id) ? { skip: true } : { pass: false, actual: "(brak typów)" };
+      }
+      console.log(`  generation failed: ${message}`);
       continue;
     }
 
-    const fileName = path.resolve(diagnostic.file.fileName);
-    const { line } = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
-    if (fileName === path.resolve(assertionsFile) && !(line >= preludeLines.start && line <= preludeLines.end)) {
-      failedLines.add(line);
-    } else {
-      variantResult.setupErrors.push(`${path.basename(fileName)}:${line + 1} ${message}`);
+    const typesName = `${generator.id}--${variant.id}${path.extname(generated.mainFile)}`;
+    await cp(generated.mainFile, path.join(siteDir, "types", typesName));
+    // GitHub Pages serves .ts as video/mp2t, so the browser-viewable copy is plain text.
+    await cp(generated.mainFile, path.join(siteDir, "types", `${typesName}.txt`));
+
+    // Operation types first: some adapters collect their imports while mapping operations.
+    const opTypes = {};
+    for (const op of operations) {
+      opTypes[op.alias] = generated.opType(describeOperation(spec, op));
     }
-  }
 
-  cases.forEach((_, index) => {
-    const pass = !failedLines.has(caseLines[index]);
-    if (pass) variantResult.passed++;
-    results.cases[index].results[variant.id] = { pass, actual: actualTypes[index] };
-  });
+    const { source, caseLines, preludeLines } = buildAssertions(generated.header, buildPrelude(opTypes));
+    const assertionsFile = path.join(dir, "assertions.ts");
+    await writeFile(assertionsFile, source);
 
-  console.log(`  ${variantResult.passed}/${variantResult.total} passed, ${variantResult.setupErrors.length} setup errors`);
-  for (const error of variantResult.setupErrors) console.log(`  ! ${error}`);
-  for (const testCase of results.cases) {
-    const result = testCase.results[variant.id];
-    if (!result.pass) console.log(`  ✗ ${testCase.id}: ${result.actual}`);
+    const { diagnostics, actualTypes } = check(assertionsFile, cases.length);
+
+    const failedLines = new Set();
+    for (const diagnostic of diagnostics) {
+      const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+      if (!diagnostic.file) {
+        score.setupErrors.push(message);
+        continue;
+      }
+
+      const fileName = path.resolve(diagnostic.file.fileName);
+      const { line } = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
+      if (fileName === path.resolve(assertionsFile) && !(line >= preludeLines.start && line <= preludeLines.end)) {
+        failedLines.add(line);
+      } else {
+        score.setupErrors.push(`${path.relative(dir, fileName)}:${line + 1} ${message.split("\n")[0]}`);
+      }
+    }
+
+    cases.forEach((testCase, index) => {
+      if (unsupported(testCase.id)) {
+        results.cases[index].results[key] = { skip: true };
+        return;
+      }
+      const pass = !failedLines.has(caseLines[index]);
+      if (pass) score.passed++;
+      results.cases[index].results[key] = { pass, actual: actualTypes[index] };
+    });
+
+    console.log(`  ${score.passed}/${score.total} passed, ${score.setupErrors.length} setup errors`);
+    for (const error of score.setupErrors.slice(0, 20)) console.log(`  ! ${error}`);
+    for (const testCase of results.cases) {
+      const result = testCase.results[key];
+      if (result && !result.pass && !result.skip) console.log(`  ✗ ${testCase.id}: ${result.actual}`);
+    }
   }
 }
 
@@ -130,10 +149,23 @@ function orderVariants(ids) {
   return [...known, ...unknown];
 }
 
+/** Operation details the adapters need, read from the spec. */
+function describeOperation(spec, op) {
+  const operation = spec.paths?.[op.path]?.[op.method] ?? {};
+  const parameters = [...(spec.paths?.[op.path]?.parameters ?? []), ...(operation.parameters ?? [])];
+  return {
+    ...op,
+    opId: operation.operationId ?? `${op.method}${op.path.replace(/[^A-Za-z0-9]+/g, "_")}`,
+    statuses: Object.keys(operation.responses ?? {}).map(Number).filter(Number.isFinite),
+    pathParams: parameters.filter((parameter) => parameter.in === "path").length,
+    hasBody: Boolean(operation.requestBody),
+  };
+}
+
 /** One type alias per case on a single line, so a diagnostic's line tells which case failed. */
-function buildAssertions() {
+function buildAssertions(header, prelude) {
   const lines = [
-    `import type { paths } from "./schema";`,
+    ...header.split("\n"),
     `type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;`,
     `type Assert<T extends true> = T;`,
   ];
@@ -161,6 +193,8 @@ function check(fileName, caseCount) {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
+    lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+    types: [],
   });
   const checker = program.getTypeChecker();
   const sourceFile = program.getSourceFile(fileName);
@@ -173,7 +207,11 @@ function check(fileName, caseCount) {
     actualTypes[Number(match[1])] = show(checker, checker.getTypeAtLocation(statement.name), statement);
   }
 
-  return { diagnostics: ts.getPreEmitDiagnostics(program), actualTypes };
+  // Only diagnostics from the assertions file and the generated code it imports, not from node_modules.
+  const diagnostics = ts
+    .getPreEmitDiagnostics(program)
+    .filter((diagnostic) => !diagnostic.file || !diagnostic.file.fileName.includes("node_modules"));
+  return { diagnostics, actualTypes };
 }
 
 /** Prints a type for the report: object types one level deep, everything else as the compiler writes it. */
