@@ -136,7 +136,7 @@ function matrixCases(surface, dto, groupLabel) {
     id: `${dto}@${surface.key}.shape.kind`,
     group,
     title: "shape: discriminator",
-    subject: `${subject}["shape"]["kind"]`,
+    subject: `NonNullable<${subject}["shape"]>["kind"]`,
     expected: `"circle" | "square"`,
     note: "Literalny discriminator, bez niego nie ma zawężania typu w switch.",
   });
@@ -144,14 +144,14 @@ function matrixCases(surface, dto, groupLabel) {
     id: `${dto}@${surface.key}.shape.narrowing`,
     group,
     title: "shape: zawężanie do Circle",
-    subject: `Extract<${subject}["shape"], { kind: "circle" }>["radius"]`,
+    subject: `Extract<NonNullable<${subject}["shape"]>, { kind: "circle" }>["radius"]`,
     expected: "number",
   });
   add({
     id: `${dto}@${surface.key}.shapes.narrowing`,
     group,
     title: "shapes[]: zawężanie do Square",
-    subject: `Extract<${subject}["shapes"][number], { kind: "square" }>["side"]`,
+    subject: `Extract<NonNullable<${subject}["shapes"]>[number], { kind: "square" }>["side"]`,
     expected: "number",
   });
 }
@@ -216,6 +216,7 @@ function orderCases(surface) {
 
   // GET list: pagination, sorting, filters
   const list = "GET /orders: paginacja, sortowanie, filtry";
+  c("list.names", list, "nazwy parametrów", `keyof Query<${p}List>`, `"page" | "pageSize" | "sort" | "search" | "status" | "createdFrom" | "tags"`, "[FromQuery(Name = ...)] na parametrach konstruktora recordu.");
   c("list.page", list, "page = 1", `Pick<Query<${p}List>, "page">`, "{ page?: number }");
   c("list.pageSize", list, "pageSize = 20", `Pick<Query<${p}List>, "pageSize">`, "{ pageSize?: number }");
   c("list.sort", list, "sort = \"createdAt\"", `Pick<Query<${p}List>, "sort">`, "{ sort?: string }");
