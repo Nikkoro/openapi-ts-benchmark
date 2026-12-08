@@ -61,24 +61,44 @@ type Headers<O> = O extends { parameters: { header?: infer Q } } ? NonNullable<Q
 type HasStatus<O, S extends number> = O extends { responses: infer R } ? (S extends keyof R ? true : false) : false;
 type IsOptional<T, K extends keyof T> = {} extends Pick<T, K> ? true : false;
 type AcceptsNull<T> = null extends T ? true : false;
+
+// Common operation shape (the one openapi-typescript emits), so every generator is checked the same way.
+// Responses without a body (void, undefined, unknown) become "no content".
+type ToResponses<R> = {
+  [S in keyof R as S extends \`\${infer N extends number}\` ? N : S]: [R[S]] extends [void]
+    ? { content?: never }
+    : unknown extends R[S] ? { content?: never } : { content: { "application/json": R[S] } };
+};
+type MakeOp<B, Q, P, H, R> = {
+  requestBody: [B] extends [never] ? never : { content: { "application/json": B } };
+  parameters: { query?: Q; path?: P; header?: H };
+  responses: ToResponses<R>;
+};
 `;
 
-function surfacePrelude({ key: s, prefix: p }) {
-  return `
-type ${p}MatrixRequired = Res<paths["/${s}/matrix/required"]["get"], 200>;
-type ${p}MatrixPlain = Res<paths["/${s}/matrix/plain"]["get"], 200>;
-type ${p}Maybe = Res<paths["/${s}/matrix/maybe"]["get"], 200>;
-type ${p}List = paths["/${s}/orders"]["get"];
-type ${p}Create = paths["/${s}/orders"]["post"];
-type ${p}Get = paths["/${s}/orders/{id}"]["get"];
-type ${p}Put = paths["/${s}/orders/{id}"]["put"];
-type ${p}Patch = paths["/${s}/orders/{id}"]["patch"];
-type ${p}Delete = paths["/${s}/orders/{id}"]["delete"];
-type ${p}Pay = paths["/${s}/orders/{id}/payments"]["post"];`;
-}
+/** The operations every generator has to expose, per surface. */
+export const operations = surfaces.flatMap(({ key: s, prefix: p }) => [
+  { alias: `${p}MatrixRequiredOp`, path: `/${s}/matrix/required`, method: "get" },
+  { alias: `${p}MatrixPlainOp`, path: `/${s}/matrix/plain`, method: "get" },
+  { alias: `${p}MaybeOp`, path: `/${s}/matrix/maybe`, method: "get" },
+  { alias: `${p}List`, path: `/${s}/orders`, method: "get" },
+  { alias: `${p}Create`, path: `/${s}/orders`, method: "post" },
+  { alias: `${p}Get`, path: `/${s}/orders/{id}`, method: "get" },
+  { alias: `${p}Put`, path: `/${s}/orders/{id}`, method: "put" },
+  { alias: `${p}Patch`, path: `/${s}/orders/{id}`, method: "patch" },
+  { alias: `${p}Delete`, path: `/${s}/orders/{id}`, method: "delete" },
+  { alias: `${p}Pay`, path: `/${s}/orders/{id}/payments`, method: "post" },
+]);
 
-/** Type aliases available to every case. `paths` comes from the generated schema. */
-export const prelude = helpers + surfaces.map(surfacePrelude).join("\n");
+/** Type aliases available to every case, given each operation's type expression from the generator adapter. */
+export function buildPrelude(opTypes) {
+  const ops = operations.map((op) => `type ${op.alias} = ${opTypes[op.alias]};`);
+  const derived = surfaces.map(({ prefix: p }) => `
+type ${p}MatrixRequired = Res<${p}MatrixRequiredOp, 200>;
+type ${p}MatrixPlain = Res<${p}MatrixPlainOp, 200>;
+type ${p}Maybe = Res<${p}MaybeOp, 200>;`);
+  return [helpers, ...ops, ...derived].join("\n");
+}
 
 const status = `"Active" | "Suspended"`;
 const level = `"Low" | "Normal" | "very-high"`;

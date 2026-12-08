@@ -6,7 +6,15 @@
     "bench": "node scripts/run.mjs"
   },
   "devDependencies": {
+    "@angular/common": "22.3.2",
+    "@angular/core": "22.3.2",
+    "@hey-api/openapi-ts": "0.99.0",
+    "@kubb/plugin-ts": "6.0.11",
+    "kubb": "5.35.0",
+    "ng-openapi-gen": "1.1.0",
     "openapi-typescript": "7.13.0",
+    "orval": "8.52.0",
+    "rxjs": "7.8.2",
     "typescript": "5.9.3"
   }
 }
